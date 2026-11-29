@@ -65,6 +65,8 @@ Git 専用の経路は、`GET /v1/git/<owner>/<repo>.git/info/refs?service=git-u
 
 結果が分からなかったあとに同じ名前でやり直すと、二度目の改名をせずに完了します。古い名前が引けなくなっていれば、セッションは新しい名前を調べ、それがセッションのリポジトリ ID を持っていれば受け入れます。この経路に保存記録のマイグレーションは要りません。セッションの記録の既存の `remote` と `canonical` を書き換えます。
 
+同じ照合で、利用者が GitHub の設定画面でした改名にも追従できます。TurboWarp Plus Editor はこの使い方をします。GitHub App には Administration の権限を付けず、利用者が GitHub でリポジトリ名を変え、クライアントがその後で新しい名前を送ります。セッションは新しい名前のリポジトリを ID で照合し、`PATCH` を送らずに結び付き直します。GitHub がまだ古い名前のときは、セッション自身の改名が `403 ADMINISTRATION_PERMISSION_REQUIRED` で断られ、クライアントはこれを「まだ変わっていない」と読みます。
+
 ### 検証の順番
 
 1. オリジン: Git の経路と同じく、`GIT_ALLOWED_ORIGINS` との完全一致（`null`、`*`、オリジンなしは拒否）と、Worker 自身の `GIT_PROXY_ORIGIN`。この段階より後のエラーは、許可したオリジンと `Cache-Control: no-store` を付けます。
@@ -193,6 +195,6 @@ keybroker は、ログインと Git の中継を、1 つの Cloudflare Worker `s
 
 `GIT_GITHUB_CLIENT_ID` と `GIT_GITHUB_CLIENT_SECRET` を与える GitHub App の作り方は、[github-app-setup.ja.md](./github-app-setup.ja.md) で説明しています。
 
-GitHub API の経路を有効にするには、`GIT_GITHUB_API` を設定します。例: `pulls-read,review-threads,reviews-body`。GitHub App には、リポジトリの権限 Pull requests: Read and write も必要で、それぞれのインストールで承認されている必要があります。`repository-rename` には Administration: Read and write も要ります。ないときは改名の経路だけが `403 ADMINISTRATION_PERMISSION_REQUIRED` を返し、ほかの経路はそのまま使えます。`review` は既存の `GitSession` の保存記録に加わる新しいフィールドで、`review-ids` と `review-submits` は新しいキーです。そのため、Durable Object のマイグレーションは要りません。
+GitHub API の経路を有効にするには、`GIT_GITHUB_API` を設定します。例: `pulls-read,review-threads,reviews-body`。GitHub App には、リポジトリの権限 Pull requests: Read and write も必要で、それぞれのインストールで承認されている必要があります。`repository-rename` が GitHub で名前を変えるのは、Administration: Read and write があるときだけです。ないときも、GitHub で変えた名前への追従はでき、それ以外は `403 ADMINISTRATION_PERMISSION_REQUIRED` を返します。ほかの経路はそのまま使えます。`review` は既存の `GitSession` の保存記録に加わる新しいフィールドで、`review-ids` と `review-submits` は新しいキーです。そのため、Durable Object のマイグレーションは要りません。
 
 切り戻すには、Git の経路のバインディングを外し、影響を受けるセッションの記録を取り消します。リポジトリ作成と公開の経路は、それぞれ自分の設定を保ちます。`GIT_GITHUB_API` から `review-threads` を外すと GraphQL の経路だけが止まり、`reviews-body` が残っていれば、クライアントはレビュー本文の経路に切り替えます。変数そのものを外すと、GitHub API の経路はすべて止まります。Git の経路、ログイン、セッションの記録には影響しません。`review-ids` と `review-submits` は、ログインと一緒に期限切れになります。切り戻しの間に GitHub に残った保留中のレビューは、書いた本人にしか見えず、本人がプルリクエストのページで破棄できます。

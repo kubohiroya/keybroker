@@ -57,6 +57,8 @@ The session (`GitSession` `/rename`) checks the origin, expiry and repository na
 
 A retry with the same name after an unknown outcome completes without a second rename: when the old name no longer resolves, the session looks up the new name and accepts it if it carries the session's repository ID. The route needs no storage migration; it rewrites the existing `remote` and `canonical` fields of the session record.
 
+The same lookup lets a client follow a rename the person made on GitHub's settings page, which is how the TurboWarp Plus Editor uses the route: the GitHub App is given no Administration permission, the person renames the repository on GitHub, and the client then sends the new name. The session finds the repository under the new name by its ID and binds itself to it without a `PATCH`. While GitHub still has the old name, the session's own rename is refused with `403 ADMINISTRATION_PERMISSION_REQUIRED`, which the client reads as “not renamed yet”.
+
 ### Validation order
 
 1. Origin: exact match in `GIT_ALLOWED_ORIGINS` (rejecting `null`, `*` and a missing origin) and the Worker's own `GIT_PROXY_ORIGIN`, as on the Git routes. Errors after this step carry the allowed origin and `Cache-Control: no-store`.
@@ -183,6 +185,6 @@ Set `GIT_ALLOWED_ORIGINS` and the exact HTTPS `GIT_PROXY_ORIGIN` of the Worker i
 
 [github-app-setup.md](./github-app-setup.md) explains how to create the GitHub App that provides `GIT_GITHUB_CLIENT_ID` and `GIT_GITHUB_CLIENT_SECRET`.
 
-Set `GIT_GITHUB_API` to enable the GitHub API routes, for example `pulls-read,review-threads,reviews-body`. The GitHub App also needs the repository permission Pull requests: Read and write, approved by each installation. `repository-rename` also needs Administration: Read and write; without it the rename route returns `403 ADMINISTRATION_PERMISSION_REQUIRED` and every other route keeps working. `review` is a new field of the existing `GitSession` storage record and `review-ids` and `review-submits` are new keys, so no Durable Object migration is needed.
+Set `GIT_GITHUB_API` to enable the GitHub API routes, for example `pulls-read,review-threads,reviews-body`. The GitHub App also needs the repository permission Pull requests: Read and write, approved by each installation. `repository-rename` renames on GitHub only with Administration: Read and write; without it the route still follows a rename made on GitHub and returns `403 ADMINISTRATION_PERMISSION_REQUIRED` for any other, and every other route keeps working. `review` is a new field of the existing `GitSession` storage record and `review-ids` and `review-submits` are new keys, so no Durable Object migration is needed.
 
 Roll back by removing the Git routes' bindings and revoking the affected session records. The repository creation and publication routes keep their own settings. Removing `review-threads` from `GIT_GITHUB_API` stops only the GraphQL routes, so a client falls back to the review body routes when `reviews-body` remains; removing the variable stops every GitHub API route. The Git routes, login and session records are unaffected. `review-ids` and `review-submits` expire with the login. A pending review left on GitHub during a rollback stays private to its author, who can discard it on the pull request page.
