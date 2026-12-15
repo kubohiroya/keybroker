@@ -49,7 +49,9 @@
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm lint && pnpm format && pnpm test && pnpm build",
     "start": "node dist/server-node/cli.js",
-    "deploy:cloudflare": "wrangler deploy"
+    "deploy:cloudflare": "wrangler deploy",
+    "start:ws40-images": "node tools/ws40-image-broker/main.mjs",
+    "test:ws40-images": "node --test tools/ws40-image-broker/self-test.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",
