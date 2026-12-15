@@ -1,6 +1,5 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 
 const path = "/api/ws40/image";
 const upstream = "https://api.openai.com/v1/images/edits";
@@ -13,14 +12,55 @@ const responseBytes = 8 * 1024 * 1024;
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const fail = (status, code) => Object.assign(Error(code), { status, code });
 
-export function openLedger(filename) {
+export function memoryLedger() {
+  const grants = new Map();
+  let used = 0;
+  return {
+    add: (id, expiry, remaining) => grants.set(id, { expiry, remaining }),
+    get: (id) => grants.get(id),
+    reserve(id, limit, now) {
+      const grant = grants.get(id);
+      if (used >= limit) return "event_limit";
+      if (!grant || grant.expiry <= now || !grant.remaining)
+        return "code_limit";
+      grant.remaining--;
+      used++;
+      return null;
+    },
+  };
+}
+
+export async function openSqliteLedger(filename) {
+  const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(filename);
   db.exec(
     "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS grants (digest TEXT PRIMARY KEY, expiry INTEGER NOT NULL, remaining INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS usage (id INTEGER PRIMARY KEY CHECK(id=1), used INTEGER NOT NULL); INSERT OR IGNORE INTO usage VALUES (1, 0)",
   );
-  return db;
+  const add = db.prepare("INSERT INTO grants VALUES (?, ?, ?)");
+  const get = db.prepare("SELECT expiry, remaining FROM grants WHERE digest=?");
+  const used = db.prepare("SELECT used FROM usage WHERE id=1");
+  const take = db.prepare(
+    "UPDATE grants SET remaining=remaining-1 WHERE digest=? AND expiry>? AND remaining>0",
+  );
+  return {
+    add: (id, expiry, remaining) => add.run(id, expiry, remaining),
+    get: (id) => get.get(id),
+    reserve(id, limit, now) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (used.get().used >= limit) return "event_limit";
+        if (!take.run(id, now).changes) return "code_limit";
+        db.exec("UPDATE usage SET used=used+1 WHERE id=1; COMMIT");
+        return null;
+      } finally {
+        if (db.isTransaction) db.exec("ROLLBACK");
+      }
+    },
+    close: () => db.close(),
+  };
 }
-export function issueCode(db, { expires, limit }) {
+
+export function issueCode(ledger, { expires, limit }) {
   if (
     !Number.isSafeInteger(expires) ||
     expires <= Date.now() ||
@@ -30,41 +70,34 @@ export function issueCode(db, { expires, limit }) {
   )
     throw Error("Invalid grant");
   const code = "ws40_" + randomBytes(24).toString("base64url");
-  db.prepare("INSERT INTO grants VALUES (?, ?, ?)").run(
-    digest(code),
-    expires,
-    limit,
-  );
+  ledger.add(digest(code), expires, limit);
   return code;
 }
-function grant(db, code) {
+export function issueCodes(ledger, { count, limit, hours }) {
+  if (
+    !Number.isInteger(count) ||
+    count < 1 ||
+    count > 300 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 32 ||
+    !Number.isInteger(hours) ||
+    hours < 1 ||
+    hours > 24
+  )
+    throw Error("Use 1–300 codes, 1–32 uses per code, and 1–24 valid hours");
+  const expires = Date.now() + hours * 3600000;
+  return Array.from({ length: count }, () =>
+    issueCode(ledger, { expires, limit }),
+  );
+}
+function grant(ledger, code) {
   if (!codePattern.test(code)) throw fail(401, "workshop_code");
   const id = digest(code);
-  const record = db
-    .prepare("SELECT expiry, remaining FROM grants WHERE digest=?")
-    .get(id);
+  const record = ledger.get(id);
   if (!record || record.expiry <= Date.now()) throw fail(401, "workshop_code");
   if (!record.remaining) throw fail(429, "code_limit");
   return id;
-}
-function reserve(db, id, limit) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    if (db.prepare("SELECT used FROM usage WHERE id=1").get().used >= limit)
-      throw fail(429, "event_limit");
-    if (
-      !db
-        .prepare(
-          "UPDATE grants SET remaining=remaining-1 WHERE digest=? AND expiry>? AND remaining>0",
-        )
-        .run(id, Date.now()).changes
-    )
-      throw fail(429, "code_limit");
-    db.exec("UPDATE usage SET used=used+1 WHERE id=1; COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
 }
 async function bounded(stream, size, status) {
   const chunks = [];
@@ -94,7 +127,7 @@ export function pngOnly(data, maxBytes, maxSize) {
   const parts = [signature];
   let idat = false,
     end = false;
-  for (let i = 8; i + 12 <= b.length;) {
+  for (let i = 8; i + 12 <= b.length; ) {
     const length = b.readUInt32BE(i),
       next = i + length + 12,
       name = b.toString("ascii", i + 4, i + 8);
@@ -132,7 +165,7 @@ function promptFor(pose, details) {
     .join("\n");
 }
 export function createBroker({
-  db,
+  ledger = memoryLedger(),
   apiKey,
   origins,
   eventLimit,
@@ -187,7 +220,7 @@ export function createBroker({
       if (req.method !== "POST") return json(405, "method");
       let slot = false;
       try {
-        const id = grant(db, String(req.headers["x-workshop-code"] ?? ""));
+        const id = grant(ledger, String(req.headers["x-workshop-code"] ?? ""));
         if (
           !/^application\/json(?:\s*;|$)/iu.test(
             String(req.headers["content-type"] ?? ""),
@@ -227,7 +260,8 @@ export function createBroker({
         )
           throw fail(400, "input");
         if (res.destroyed) return;
-        reserve(db, id, eventLimit);
+        const quota = ledger.reserve(id, eventLimit, Date.now());
+        if (quota) throw fail(429, quota);
         const body = new FormData();
         body.append(
           "image[]",

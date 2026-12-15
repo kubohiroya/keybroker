@@ -1,22 +1,18 @@
-import { issueCode, openLedger } from "./server.mjs";
-const [countString, limitString, hoursString] = process.argv.slice(2);
-const count = Number(countString),
-  limit = Number(limitString),
-  hours = Number(hoursString);
-if (
-  !Number.isInteger(count) ||
-  count < 1 ||
-  count > 300 ||
-  !Number.isInteger(hours) ||
-  hours < 1 ||
-  hours > 24
-) {
+import { issueCodes, openSqliteLedger } from "./server.mjs";
+
+if (process.env.WS40_STORAGE !== "sqlite") {
   throw Error(
-    "Usage: node issue-codes.mjs COUNT USES_PER_CODE [1–32] VALID_HOURS [1–24]",
+    "In memory mode main.mjs issues the codes on startup. Set WS40_STORAGE=sqlite to issue persistent codes.",
   );
 }
+const [count, limit, hours] = process.argv.slice(2).map(Number);
 process.umask(0o077);
-const db = openLedger(process.env.WS40_LEDGER_PATH || "ws40-event.sqlite");
-for (let i = 0; i < count; i++)
-  console.log(issueCode(db, { expires: Date.now() + hours * 3600000, limit }));
-db.close();
+const ledger = await openSqliteLedger(
+  process.env.WS40_LEDGER_PATH || "ws40-event.sqlite",
+);
+try {
+  for (const code of issueCodes(ledger, { count, limit, hours }))
+    console.log(code);
+} finally {
+  ledger.close();
+}
