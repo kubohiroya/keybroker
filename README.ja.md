@@ -6,6 +6,8 @@
 
 Cloudflare 上では、TurboWarp Plus Editor のための GitHub の経路を提供する Worker としても動きます（[Cloudflare ホスト](#cloudflare-ホスト)）。
 
+手児奈ワークショップ向け画像生成は [WS40画像生成ランナー](tools/ws40-image-broker/README.md) として別プロセスで提供します。既存のlocalhostリレーやCloudflareのGitHub経路は変更しません。
+
 ## セキュリティ境界
 
 - サーバーは`127.0.0.1`だけでlistenします。

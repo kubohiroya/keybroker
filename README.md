@@ -6,6 +6,8 @@ A relay that serves only named capabilities from localhost, without giving exter
 
 On Cloudflare, it also runs as a Worker that serves GitHub routes for TurboWarp Plus Editor (see [Cloudflare host](#cloudflare-host)).
 
+The Tekona workshop can use the optional [WS40 image-generation runner](tools/ws40-image-broker/README.md) on the same host as a separate process. It does not expose the existing localhost relay or change the GitHub Worker.
+
 ## Security boundary
 
 - The server listens only on `127.0.0.1`.
