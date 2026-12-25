@@ -1,0 +1,25 @@
+name: Git proxy
+on:
+  pull_request:
+    paths:
+      - "src/providers/github/**"
+      - "src/cloudflare/**"
+      - "tests/github/**"
+      - ".github/workflows/git-proxy.yml"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run tests/github

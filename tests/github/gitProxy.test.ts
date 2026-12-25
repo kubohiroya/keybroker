@@ -300,3 +300,98 @@ describe("Git Smart HTTP Worker", () => {
     expect(send).toHaveBeenCalledTimes(5);
   });
 });
+
+describe("Public Git reads", () => {
+  const publicRoot = root.replace("/v1/git/", "/v1/git-public/");
+  const refs = publicRoot + "/info/refs?service=git-upload-pack";
+  const pack = publicRoot + "/git-upload-pack";
+  const post = {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-git-upload-pack-request",
+      "Content-Length": "3",
+    },
+    body: bytes,
+  };
+
+  it("relays discovery and pack without a session or credentials", async () => {
+    const { call, send, resolve } = fixture();
+    const options = await call(pack, {
+      method: "OPTIONS",
+      headers: {
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    expect(options.status).toBe(204);
+    expect(options.headers.get("Access-Control-Allow-Headers")).toBe(
+      "content-type",
+    );
+    for (const response of [await call(refs), await call(pack, post)]) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Set-Cookie")).toBeNull();
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [url, init] of send.mock.calls) {
+      expect(url).toMatch(/^https:\/\/github\.com\/owner\/project\.git\//u);
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+      expect(new Headers(init?.headers).has("Cookie")).toBe(false);
+      expect(init?.redirect).toBe("manual");
+    }
+  });
+
+  it("rejects writes, credentials, oversized packs and untrusted origins before forwarding", async () => {
+    const { call, send, resolve } = fixture();
+    expect(
+      (await call(publicRoot + "/info/refs?service=git-receive-pack")).status,
+    ).toBe(403);
+    expect((await call(publicRoot + "/git-receive-pack", post)).status).toBe(
+      403,
+    );
+    for (const key of ["Authorization", "Cookie", "Git-Push-Id"])
+      expect((await call(refs, { headers: { [key]: bearer } })).status).toBe(
+        400,
+      );
+    expect(
+      (
+        await call(pack, {
+          ...post,
+          headers: { ...post.headers, "Content-Length": "33554433" },
+        })
+      ).status,
+    ).toBe(413);
+    expect((await call(refs, {}, "https://other.example")).status).toBe(403);
+    expect(send).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("requests authentication only when the remote is unavailable anonymously", async () => {
+    const { call, send, resolve } = fixture();
+    for (const [upstream, expected] of [
+      [401, 401],
+      [404, 401],
+      [403, 403],
+      [429, 429],
+      [502, 502],
+      [302, 409],
+    ] as const) {
+      send.mockResolvedValueOnce(
+        new Response(null, {
+          status: upstream,
+          headers: { Location: discovery },
+        }),
+      );
+      const response = await call(refs);
+      expect(response.status).toBe(expected);
+      if (expected === 401)
+        expect(await response.json()).toMatchObject({
+          code: "SESSION_REQUIRED",
+        });
+    }
+    expect(send).toHaveBeenCalledTimes(6);
+    expect(resolve).not.toHaveBeenCalled();
+  });
+});
