@@ -41,7 +41,25 @@ export type KeybrokerEnv = GitAuthEnv &
   Record<string, unknown>;
 
 const engine: PublicationEngine = {
-  createHost: createGitHubPublicationHost,
+  createHost: (options) =>
+    createGitHubPublicationHost({
+      ...options,
+      // Workerd rejects redirect: "error". Never forward the GitHub grant to a redirect target.
+      async fetch(input, init) {
+        const headers = new Headers(init?.headers);
+        headers.set("User-Agent", "HierarchiDB-Git");
+        const response = await fetch(input, {
+          ...init,
+          headers,
+          redirect: "manual",
+        });
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel().catch(() => {});
+          throw new Error("GitHub publication redirect rejected");
+        }
+        return response;
+      },
+    }),
   createQueue: createPullRequestQueue,
   validateIntent: validatePublicationIntent,
 };

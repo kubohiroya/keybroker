@@ -1,3 +1,4 @@
+import { GitHubPublication as WorkerPublication } from "../../src/cloudflare/worker.js";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -87,7 +88,7 @@ function namespace<T extends { fetch(request: Request): Promise<Response> }>(
 }
 
 function fixture(
-  previewEngine?: PublicationEngine,
+  previewEngine?: PublicationEngine | "worker",
   github?: (
     url: URL,
     init: RequestInit | undefined,
@@ -159,6 +160,8 @@ function fixture(
     GIT_PUBLICATION_JOBS: namespace(() => {
       const object = storage();
       records.push(object.entries);
+      if (previewEngine === "worker")
+        return new WorkerPublication(object.state, env);
       return new GitHubPublication(object.state, env, previewEngine ?? engine);
     }),
   };
@@ -312,6 +315,44 @@ function fixture(
 afterEach(() => vi.unstubAllGlobals());
 
 describe("GitHub publication approval and job BFF", () => {
+  it("prepares approval with Workers-compatible GitHub requests", async () => {
+    const requests: RequestInit[] = [];
+    const { login, draft } = fixture("worker", (url, init) => {
+      requests.push(init ?? {});
+      if (url.pathname.endsWith("/git/ref/heads/main")) {
+        return Response.json({
+          ref: "refs/heads/main",
+          object: { type: "commit", sha: baseOid },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    expect(await draft(await login())).toContain("/approval/");
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.redirect).toBe("manual");
+      const headers = new Headers(request.headers);
+      expect(headers.get("User-Agent")).toBe("HierarchiDB-Git");
+      expect(headers.get("Authorization")).toBe("Bearer ghu_fixture");
+      expect(headers.get("Accept")).toBe("application/vnd.github+json");
+    }
+  });
+
+  it("refuses redirected refs without following them or issuing approval", async () => {
+    const origins: string[] = [];
+    const { login, post } = fixture("worker", (url) => {
+      origins.push(url.origin);
+      return Response.redirect("https://other.test/redirect", 307);
+    });
+    const response = await post("/jobs", await login(), { intent });
+    expect(response.status).toBe(502);
+    expect(await response.json()).not.toHaveProperty("approvalUrl");
+    expect(origins).toEqual([
+      "https://api.github.com",
+      "https://api.github.com",
+    ]);
+  });
+
   it("requires a write session bound to the canonical repository and caller origin", async () => {
     const { login, post, repo } = fixture();
     const read = await login(false);
