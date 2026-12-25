@@ -4,6 +4,8 @@
 
 This optional contract implements mode B of [TurboWarp Plus Editor #315](https://github.com/kubohiroya/turbowarp-plus-editor/issues/315). It uses GitHub App web authorization, a BFF-owned Durable Object, and a fixed-route Git relay. Both run in the keybroker Cloudflare Worker (`src/cloudflare/worker.ts`); see [the index](./README.md) for what "BFF" and "Git Worker" mean here.
 
+Allowed origins can clone and fetch public repositories at `/v1/git-public/<owner>/<repo>.git` using `GET /info/refs?service=git-upload-pack` and `POST /git-upload-pack`. The relay sends no credentials to GitHub and rejects Authorization, Cookie, pushes and redirects. Only an upstream 401 or 404 produces `401 SESSION_REQUIRED`. Private access and pushes use the authenticated route.
+
 Account-scoped initial creation uses the separate [repository creation contract](./github-repository-creation.md).
 
 ## Login and session

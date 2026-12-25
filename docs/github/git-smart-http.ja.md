@@ -4,6 +4,8 @@
 
 この契約は任意のもので、[TurboWarp Plus Editor #315](https://github.com/kubohiroya/turbowarp-plus-editor/issues/315) の方式 B を実装します。GitHub App の Web 認可、BFF が持つ Durable Object、経路を固定した Git 中継を使います。どちらも keybroker の Cloudflare Worker（`src/cloudflare/worker.ts`）で動きます。ここでいう「BFF」と「Git Worker」の意味は、[目次](./README.ja.md) を見てください。
 
+公開リポジトリの clone・fetch では、許可された Origin から `/v1/git-public/<owner>/<repo>.git` の `GET /info/refs?service=git-upload-pack` と `POST /git-upload-pack` を使えます。GitHub に資格情報を渡しません。Authorization、Cookie、push、リダイレクトは拒否します。GitHub が 401 または 404 を返した場合だけ `401 SESSION_REQUIRED` で接続を案内します。非公開リポジトリと push は従来の認証付き経路を使います。
+
 アカウント単位の初回作成には、別の [リポジトリ作成の契約](./github-repository-creation.ja.md) を使います。
 
 ## ログインとセッション

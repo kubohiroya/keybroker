@@ -1,13 +1,16 @@
 const github = "https://github.com";
 const maxRequestBytes = 32 * 1024 * 1024;
 const namespace = "/v1/git";
+const publicNamespace = "/v1/git-public";
 const pushIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const pathPattern =
   /^\/([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9_.-]+)\.git(\/info\/refs\?service=(git-upload-pack|git-receive-pack)|\/(git-upload-pack|git-receive-pack))$/u;
 
 export function isGitProxyPath(path: string): boolean {
-  return path === namespace || path.startsWith(namespace + "/");
+  return [namespace, publicNamespace].some(
+    (prefix) => path === prefix || path.startsWith(prefix + "/"),
+  );
 }
 
 function parseRoute(path: string, method: string) {
@@ -155,10 +158,19 @@ export async function handleGitProxy(
   const method = preflight
     ? request.headers.get("Access-Control-Request-Method")
     : request.method;
+  const anonymous = url.pathname.startsWith(publicNamespace + "/");
+  const prefix = anonymous ? publicNamespace : namespace;
   const route =
     method &&
-    parseRoute(url.pathname.slice(namespace.length) + url.search, method);
+    url.pathname.startsWith(prefix + "/") &&
+    parseRoute(url.pathname.slice(prefix.length) + url.search, method);
   if (!route) return fail(400, "BAD_REQUEST");
+  if (anonymous && route.write) return fail(403, "FORBIDDEN");
+  if (
+    anonymous &&
+    (request.headers.has("Authorization") || request.headers.has("Cookie"))
+  )
+    return fail(400, "BAD_REQUEST");
   const post = method === "POST";
   const push = post && route.write;
   if (preflight) {
@@ -166,9 +178,8 @@ export async function handleGitProxy(
       "Vary",
       "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
     );
-    const allowedHeaders = post
-      ? ["authorization", "content-type"]
-      : ["authorization"];
+    const allowedHeaders = anonymous ? [] : ["authorization"];
+    if (post) allowedHeaders.push("content-type");
     if (push) allowedHeaders.push("git-push-id");
     const requested =
       request.headers
@@ -182,10 +193,14 @@ export async function handleGitProxy(
     return new Response(null, { status: 204, headers });
   }
 
-  const bearer = /^Bearer ([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/u.exec(
-    request.headers.get("Authorization") ?? "",
-  );
-  if (!bearer?.[1] || !bearer[2]) return fail(401, "SESSION_REQUIRED");
+  let credentials: { id: string; secret: string } | undefined;
+  if (!anonymous) {
+    const bearer = /^Bearer ([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/u.exec(
+      request.headers.get("Authorization") ?? "",
+    );
+    if (!bearer?.[1] || !bearer[2]) return fail(401, "SESSION_REQUIRED");
+    credentials = { id: bearer[1], secret: bearer[2] };
+  }
   const length = request.headers.get("Content-Length");
   const contentType = "application/x-" + route.service + "-request";
   if (post) {
@@ -209,10 +224,20 @@ export async function handleGitProxy(
 
   const timeout = AbortSignal.timeout(120_000);
   try {
-    const stub = env.GIT_SESSIONS.get(env.GIT_SESSIONS.idFromName(bearer[1]));
-    const grant = await authorize(stub, bearer[2], origin, route, {
-      pushId: pushId ?? undefined,
-    });
+    // Public reads never consult a session, even when the caller already has one.
+    const auth = credentials
+      ? {
+          stub: env.GIT_SESSIONS.get(
+            env.GIT_SESSIONS.idFromName(credentials.id),
+          ),
+          credential: credentials.secret,
+        }
+      : undefined;
+    const grant = auth
+      ? await authorize(auth.stub, auth.credential, origin, route, {
+          pushId: pushId ?? undefined,
+        })
+      : route;
     const responseType =
       "application/x-" + route.service + (post ? "-result" : "-advertisement");
     const signal = AbortSignal.any([request.signal, timeout]);
@@ -222,13 +247,15 @@ export async function handleGitProxy(
       void request.body.pipeTo(stream.writable, { signal }).catch(() => {});
       body = stream.readable;
     }
-    const upstream = (approved: Grant) => {
+    const upstream = (approved: Grant | Route) => {
       // Workerd supports no-store before the pinned workers-types declares it.
       const init: RequestInit & { cache: "no-store" } = {
         method,
         headers: {
-          Authorization:
-            "Basic " + btoa("x-access-token:" + approved.accessToken),
+          ...("accessToken" in approved && {
+            Authorization:
+              "Basic " + btoa("x-access-token:" + approved.accessToken),
+          }),
           Accept: responseType,
           ...(post && { "Content-Type": contentType }),
         },
@@ -257,11 +284,17 @@ export async function handleGitProxy(
         : location;
       const candidate =
         !post && path?.startsWith("/") && parseRoute(path, "GET");
-      if (!candidate || candidate.service !== route.service)
+      if (!auth || !candidate || candidate.service !== route.service)
         return fail(409, "REDIRECT_REJECTED");
-      const redirected = await authorize(stub, bearer[2], origin, route, {
-        candidate,
-      });
+      const redirected = await authorize(
+        auth.stub,
+        auth.credential,
+        origin,
+        route,
+        {
+          candidate,
+        },
+      );
       if (redirected.owner === grant.owner && redirected.repo === grant.repo)
         return fail(409, "REDIRECT_REJECTED");
       response = await upstream(redirected);
@@ -276,6 +309,8 @@ export async function handleGitProxy(
       response.headers.get("Content-Type") !== responseType
     ) {
       await response.body?.cancel();
+      if (anonymous && (response.status === 401 || response.status === 404))
+        return fail(401, "SESSION_REQUIRED");
       throw upstreamFailure(response.status);
     }
     headers.set("Content-Type", responseType);
