@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",
-    "@kubohiroya/turbowarp-plus-editor-git": "0.20.0",
+    "@kubohiroya/turbowarp-plus-editor-git": "0.39.1",
     "hono": "^4.13.7"
   },
   "devDependencies": {

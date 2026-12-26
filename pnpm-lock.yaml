@@ -12,8 +12,8 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1(hono@4.13.7)
       '@kubohiroya/turbowarp-plus-editor-git':
-        specifier: 0.20.0
-        version: 0.20.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: 0.39.1
+        version: 0.39.1(@kubohiroya/turbowarp-plus-editor-windows@0.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       hono:
         specifier: ^4.13.7
         version: 4.13.7
@@ -499,15 +499,22 @@ packages:
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
 
-  '@kubohiroya/turbowarp-plus-editor-git@0.20.0':
-    resolution: {integrity: sha512-ib0wci0CQg5HwJQoygtezUBhMucE8egIQGt5U1v84fU76obgKdlOAUVfBm1Y565u3aYF9M/xMK4iJ3XyiHETiA==}
+  '@kubohiroya/turbowarp-plus-editor-git@0.39.1':
+    resolution: {integrity: sha512-Rwcf0q4vu8HrzBMPbVLlFEsMTnpNBLmjVk8hpMhEhU82Fa6g5CvO5lT6YCMmgxxGHR2IQ7D3Zwbso5QJXUYwcg==}
     peerDependencies:
       '@kubohiroya/turbowarp-plus-editor-auth': '>=0.3.0 <0.6.0'
+      '@kubohiroya/turbowarp-plus-editor-windows': '>=0.3.0 <0.4.0'
       react: '>=16.14 <19'
       react-dom: '>=16.14 <19'
     peerDependenciesMeta:
       '@kubohiroya/turbowarp-plus-editor-auth':
         optional: true
+
+  '@kubohiroya/turbowarp-plus-editor-windows@0.3.4':
+    resolution: {integrity: sha512-ppr9YdZ8B9M5MEu5TE1FeznThn/5dGabzIks3ZMxe9t4/qNbChFH7kcPhij1TqueGhxo04YRtJXAvDcJj1Ppbw==}
+    peerDependencies:
+      react: '>=16.14'
+      react-dom: '>=16.14'
 
   '@oxc-project/types@0.149.0':
     resolution: {integrity: sha512-Efcc+iF0j3Bf67YjEqIqWXbX5XddXoK/Mw4K1/JuXwRCZ8N16VR7iT23nlCc9XrveFVh/E5Rqs2StT0V8v9LdA==}
@@ -1710,7 +1717,13 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@kubohiroya/turbowarp-plus-editor-git@0.20.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@kubohiroya/turbowarp-plus-editor-git@0.39.1(@kubohiroya/turbowarp-plus-editor-windows@0.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      '@kubohiroya/turbowarp-plus-editor-windows': 0.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      react: 18.3.1
+      react-dom: 18.3.1(react@18.3.1)
+
+  '@kubohiroya/turbowarp-plus-editor-windows@0.3.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
