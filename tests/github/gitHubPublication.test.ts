@@ -269,6 +269,7 @@ function fixture(
     const { csrf, cookie } = await preview(approvalUrl);
     const response = await consent(approvalUrl, csrf, cookie, host, "verify");
     expect(response.status).toBe(303);
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
     const location = new URL(response.headers.get("Location") ?? "");
     expect(location.origin).toBe("https://github.com");
     const cookies = response.headers.get("Set-Cookie") ?? "";
@@ -398,6 +399,20 @@ describe("GitHub publication approval and job BFF", () => {
     });
     expect((await post("/jobs/advance", bearer, input)).status).toBe(403);
     const landing = await preview(approvalUrl);
+    expect(landing.response.headers.get("Referrer-Policy")).toBe(
+      "strict-origin",
+    );
+    expect(
+      (
+        await consent(
+          approvalUrl,
+          landing.csrf,
+          landing.cookie,
+          "null",
+          "verify",
+        )
+      ).status,
+    ).toBe(403);
     expect(landing.html).not.toContain(intent.body);
     expect(landing.html).not.toContain(remote);
     expect(
@@ -429,6 +444,11 @@ describe("GitHub publication approval and job BFF", () => {
       approvalUrl,
       browser,
     );
+    expect(response.headers.get("Referrer-Policy")).toBe("strict-origin");
+    expect(
+      (await consent(approvalUrl, csrf, cookie + "; " + browser, "null"))
+        .status,
+    ).toBe(403);
     expect(html).toContain("&lt;img src=bad&gt;");
     expect(html).not.toContain("<img src=bad>");
     for (const expected of [
