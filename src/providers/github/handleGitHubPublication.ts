@@ -198,6 +198,9 @@ async function approval(
       | { verified: false }
       | { verified: true; intent: Intent; login: string; job?: Job }
     >();
+    // Preserve Origin for both form POSTs without exposing the ticket-bearing path.
+    // The OAuth redirect and all other responses keep no-referrer.
+    headers.set("Referrer-Policy", "strict-origin");
     const csrf = generateCodeVerifier();
     headers.set(
       "Set-Cookie",
