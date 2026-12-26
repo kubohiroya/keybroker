@@ -626,15 +626,22 @@ describe("GitHub publication approval and job BFF", () => {
 
 const previewDist = process.env.TW_PUBLICATION_ENGINE_PREVIEW_DIST;
 
-it.skipIf(!previewDist)(
-  "advances the actual shared queue and GitHub port through CI, merge and issue close",
-  async () => {
+it.each(previewDist ? ["worker", "preview"] : ["worker"])(
+  "advances the %s queue through CI, merge and issue close without a REST merge SHA",
+  async (engine) => {
     const load = (name: string) =>
       import(
         /* @vite-ignore */ pathToFileURL(resolve(previewDist ?? "", name)).href
       );
-    const queue = await load("pull-request-queue.js");
-    const hostModule = await load("github-publication-host.js");
+    const preview = async (): Promise<PublicationEngine> => {
+      const queue = await load("pull-request-queue.js");
+      const hostModule = await load("github-publication-host.js");
+      return {
+        validateIntent: queue.validatePublicationIntent,
+        createQueue: queue.createPullRequestQueue,
+        createHost: hostModule.createGitHubPublicationHost,
+      };
+    };
     const mergeRequest = "00000000-0000-4000-8000-000000000002";
     const mergedOid = "c".repeat(40);
     const writes: string[] = [];
@@ -643,11 +650,7 @@ it.skipIf(!previewDist)(
     let merged = false;
     let issue = "open";
     const { login, draft, confirm, post, refs } = fixture(
-      {
-        validateIntent: queue.validatePublicationIntent,
-        createQueue: queue.createPullRequestQueue,
-        createHost: hostModule.createGitHubPublicationHost,
-      },
+      engine === "preview" ? await preview() : "worker",
       (url, init, branches) => {
         const repository = "/repos/owner/project";
         const method = init?.method ?? "GET";
@@ -657,7 +660,7 @@ it.skipIf(!previewDist)(
           body: pullBody,
           state: merged ? "closed" : "open",
           merged,
-          ...(merged && { merge_commit_sha: mergedOid }),
+          // GitHub REST 2026-03-10 omits the merge commit SHA.
           changed_files: 1,
           head: { repo: { id: 42 }, ref: head, sha: commitOid },
           base: { repo: { id: 42 }, ref: "main", sha: baseOid },
@@ -715,6 +718,28 @@ it.skipIf(!previewDist)(
           expect(JSON.parse(String(init?.body))).toMatchObject({
             variables: { owner: "owner", name: "project", number: 23 },
           });
+          if (merged) {
+            expect(JSON.parse(String(init?.body)).query).toContain(
+              "mergeCommit",
+            );
+            return Response.json({
+              data: {
+                repository: {
+                  databaseId: 42,
+                  pullRequest: {
+                    number: 23,
+                    merged,
+                    headRepository: { databaseId: 42 },
+                    headRefName: head,
+                    headRefOid: commitOid,
+                    baseRefName: "main",
+                    baseRefOid: baseOid,
+                    mergeCommit: { oid: mergedOid },
+                  },
+                },
+              },
+            });
+          }
           return Response.json({
             data: {
               repository: {
